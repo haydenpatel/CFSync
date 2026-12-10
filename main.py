@@ -674,19 +674,21 @@ def _spoolman_get_spool(base: str, spool_id: int) -> dict:
     return _http_get_json(url, timeout=5.0)
 
 
-def _spoolman_report_usage(spool_id: int, grams: float) -> None:
-    """PUT /api/v1/spool/{id}/use — fire-and-forget."""
-    if not spool_id or grams <= 0:
-        return
+def _spoolman_report_usage(spool_id: int, grams: float) -> bool:
+    """PUT /api/v1/spool/{id}/use — best-effort. Negative grams give filament back."""
+    if not spool_id or round(grams, 2) == 0:
+        return False
     base = _spoolman_base_url()
     if not base:
-        return
+        return False
     try:
         url = f"{base}/api/v1/spool/{spool_id}/use"
         _http_put_json(url, {"use_weight": round(grams, 2)})
         print(f"[SPOOLMAN] reported usage: spool {spool_id} -= {grams:.2f}g")
+        return True
     except Exception as e:
         print(f"[SPOOLMAN] usage report failed for spool {spool_id}: {e}")
+        return False
 
 
 def _spoolman_report_measure(spool_id: int, weight_g: float) -> None:
@@ -970,6 +972,9 @@ _moon_last_state: Dict[str, str] = {}        # printer_id → last known print_s
 _moon_last_filament_mm: Dict[str, float] = {}                   # printer_id → filament_used at last poll tick
 _moon_job_track_slot_g: Dict[str, Dict[str, float]] = {}         # printer_id → slot → grams
 _moon_job_track_slot_mm: Dict[str, Dict[str, float]] = {}        # printer_id → slot → mm
+_moon_job_sent_g: Dict[str, Dict[str, float]] = {}               # printer_id → slot → grams already in Spoolman
+_moon_job_last_slot: Dict[str, str] = {}                          # printer_id → slot that last extruded
+_MOON_LIVE_SYNC_G = 1.0                                           # report to Spoolman every N grams while printing
 _moon_job_started_at: Dict[str, float] = {}                       # printer_id → Unix timestamp
 _moon_job_name: Dict[str, str] = {}                               # printer_id → filename/job name
 _moon_live_status: Dict[str, dict] = {}      # printer_id → live temps/progress (in-memory only)
@@ -1608,10 +1613,13 @@ def _moon_flush_to_spoolman(
     spool_color_cache: Dict[int, str] = {}
 
     for slot, g in job_g.items():
-        if g <= 0:
-            continue
         slot_obj = st.slots.get(slot)
         spool_id = getattr(slot_obj, "spoolman_id", None) if slot_obj else None
+        # Only what live sync has not sent yet; negative if the final retraction came after a report.
+        if spool_id and _spoolman_mode() == "direct":
+            _spoolman_report_usage(spool_id, g - _moon_job_sent_g.get(printer_id, {}).get(slot, 0.0))
+        if g <= 0:
+            continue
         spool_id_norm = _spoolman_id_or_none(spool_id)
         color_hex = _normalize_color_hex(str(getattr(slot_obj, "color_hex", "") or ""))
         if spool_id_norm and spoolman_base:
@@ -1640,7 +1648,6 @@ def _moon_flush_to_spoolman(
         })
         if spool_id:
             if _spoolman_mode() == "direct":
-                _spoolman_report_usage(spool_id, g)
                 print(f"[MOON] ({printer_id}) {reason}: slot {slot} → {g:.2f}g synced to Spoolman spool {spool_id}")
             else:
                 print(f"[MOON] ({printer_id}) {reason}: slot {slot} → {g:.2f}g (moonraker mode, plugin tracks usage)")
@@ -1681,6 +1688,8 @@ def _moon_flush_to_spoolman(
 
     _moon_job_track_slot_g[printer_id] = {}
     _moon_job_track_slot_mm[printer_id] = {}
+    _moon_job_sent_g.pop(printer_id, None)
+    _moon_job_last_slot.pop(printer_id, None)
     _moon_last_filament_mm[printer_id] = 0.0
 
 
@@ -1703,6 +1712,37 @@ def _resolve_tracking_slot(st: AppState) -> Optional[str]:
     if st.active_slot and st.active_slot in st.slots:
         return st.active_slot
     return None
+
+
+def _moon_track_usage(printer_id: str, filament_used_mm: float) -> None:
+    """Attribute the filament change since the last poll to a slot and live-sync it to Spoolman."""
+    # Signed on purpose: retractions (including the CFS unload at the end) give filament back.
+    delta_mm = filament_used_mm - _moon_last_filament_mm.get(printer_id, 0.0)
+    _moon_last_filament_mm[printer_id] = filament_used_mm
+    if delta_mm == 0:
+        return
+    st = load_state(printer_id)
+    # A retraction belongs to the slot that extruded; the CFS may already report another one.
+    slot = _moon_job_last_slot.get(printer_id) if delta_mm < 0 else None
+    slot = slot or _resolve_tracking_slot(st)
+    if not slot or slot not in st.slots:
+        return
+    if delta_mm > 0:
+        _moon_job_last_slot[printer_id] = slot
+    mat_str = str(getattr(st.slots[slot], "material", "OTHER") or "OTHER")
+    g = math.copysign(mm_to_g(mat_str, abs(delta_mm)), delta_mm)
+    job_g = _moon_job_track_slot_g.setdefault(printer_id, {})
+    job_mm = _moon_job_track_slot_mm.setdefault(printer_id, {})
+    job_g[slot] = job_g.get(slot, 0.0) + g
+    job_mm[slot] = job_mm.get(slot, 0.0) + delta_mm
+
+    spool_id = st.slots[slot].spoolman_id
+    if spool_id and _spoolman_mode() == "direct":
+        sent = _moon_job_sent_g.setdefault(printer_id, {})
+        pending = job_g[slot] - sent.get(slot, 0.0)
+        if abs(pending) >= _MOON_LIVE_SYNC_G and _spoolman_report_usage(spool_id, pending):
+            sent[slot] = job_g[slot]
+            _spoolman_pct_refresh_at.setdefault(printer_id, {}).pop(slot, None)
 
 
 async def moonraker_job_poll_loop(printer_id: str) -> None:
@@ -1765,7 +1805,10 @@ async def moonraker_job_poll_loop(printer_id: str) -> None:
                 # Job started — reset trackers
                 _moon_job_track_slot_g[printer_id] = {}
                 _moon_job_track_slot_mm[printer_id] = {}
-                _moon_last_filament_mm[printer_id] = filament_used_mm
+                _moon_job_sent_g.pop(printer_id, None)
+                _moon_job_last_slot.pop(printer_id, None)
+                # Count from zero if we saw the job start; if CFSync booted mid-print, from here.
+                _moon_last_filament_mm[printer_id] = 0.0 if prev else filament_used_mm
                 _moon_job_started_at[printer_id] = _now()
                 _moon_job_name[printer_id] = job_name
                 print(f"[MOON] ({printer_id}) State: {prev!r} → {new_state!r}; tracking filament deltas per active slot")
@@ -1781,34 +1824,11 @@ async def moonraker_job_poll_loop(printer_id: str) -> None:
                 if job_name:
                     _moon_job_name[printer_id] = job_name
                 # Still printing/paused — attribute delta to currently active slot
-                delta_mm = max(0.0, filament_used_mm - _moon_last_filament_mm.get(printer_id, 0.0))
-                _moon_last_filament_mm[printer_id] = filament_used_mm
-                if delta_mm > 0:
-                    st = load_state(printer_id)
-                    curr_slot = _resolve_tracking_slot(st)
-                    if curr_slot and curr_slot in st.slots:
-                        mat_str = str(getattr(st.slots[curr_slot], "material", "OTHER") or "OTHER")
-                        g = mm_to_g(mat_str, delta_mm)
-                        if g > 0:
-                            job_g = _moon_job_track_slot_g.setdefault(printer_id, {})
-                            job_mm = _moon_job_track_slot_mm.setdefault(printer_id, {})
-                            job_g[curr_slot] = job_g.get(curr_slot, 0.0) + g
-                            job_mm[curr_slot] = job_mm.get(curr_slot, 0.0) + delta_mm
+                _moon_track_usage(printer_id, filament_used_mm)
 
             elif new_state in {"complete", "error", "cancelled"} and prev in _ACTIVE_STATES:
-                # Capture any final delta, then flush accumulated grams to Spoolman
-                delta_mm = max(0.0, filament_used_mm - _moon_last_filament_mm.get(printer_id, 0.0))
-                if delta_mm > 0:
-                    st = load_state(printer_id)
-                    curr_slot = _resolve_tracking_slot(st)
-                    if curr_slot and curr_slot in st.slots:
-                        mat_str = str(getattr(st.slots[curr_slot], "material", "OTHER") or "OTHER")
-                        g = mm_to_g(mat_str, delta_mm)
-                        if g > 0:
-                            job_g = _moon_job_track_slot_g.setdefault(printer_id, {})
-                            job_mm = _moon_job_track_slot_mm.setdefault(printer_id, {})
-                            job_g[curr_slot] = job_g.get(curr_slot, 0.0) + g
-                            job_mm[curr_slot] = job_mm.get(curr_slot, 0.0) + delta_mm
+                # Capture any final delta, then flush the remainder to Spoolman
+                _moon_track_usage(printer_id, filament_used_mm)
                 print(f"[MOON] ({printer_id}) State: {prev!r} → {new_state!r}; {filament_used_mm:.0f}mm total filament used")
                 _moon_flush_to_spoolman(
                     printer_id,
