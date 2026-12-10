@@ -2015,6 +2015,7 @@ async function tick() {
     const j = await r.json();
     const st = j.result || j;
     spoolmanConfigured = !!st.spoolman_configured;
+    if (st.version) $("appFooter").textContent = `CFSync v${st.version}`;
     render(st);
   } catch (e) {
     const pb = $("printerBadge");

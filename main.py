@@ -1845,7 +1845,7 @@ async def moonraker_job_poll_loop(printer_id: str) -> None:
             pass
 
 
-app = FastAPI(title="CFSync", version="0.1.1")
+app = FastAPI(title="CFSync", version="1.2.0")
 
 # Allow the Fluidd panel bookmarklet to fetch from a different origin (local network only)
 app.add_middleware(
@@ -1941,11 +1941,19 @@ def api_ui_state() -> ApiResponse:
         d = _ui_state_dict(st)
         d["printer_id"] = pid
         d.update(_moon_live_status.get(pid, {}))  # inject live temps/progress
+        # Lifetime stats are only persisted at job end; add the running job on top for display.
+        job_mm = _moon_job_track_slot_mm.get(pid, {})
+        for slot, g in _moon_job_track_slot_g.get(pid, {}).items():
+            s = d["cfs_stats"].setdefault(slot, _model_dump(SlotStats()))
+            s["total_kg"] += max(0.0, g) / 1000.0
+            s["total_meters"] += max(0.0, job_mm.get(slot, 0.0)) / 1000.0
+            s["last_used_at"] = _now()
         printers_out.append({"id": pid, "state": d})
     return ApiResponse(result={
         "printers": printers_out,
         "spoolman_configured": bool(_spoolman_base_url()),
         "spoolman_url": _spoolman_base_url(),
+        "version": app.version,
     })
 
 
