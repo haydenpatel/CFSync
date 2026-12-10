@@ -122,23 +122,19 @@ function slotEl(slotId, label, meta, isActive, printerId) {
 
 function fmtMm(mm) {
   const m = (mm || 0) / 1000.0;
-  if (m >= 10) return m.toFixed(1) + " m";
-  return m.toFixed(2) + " m";
+  return m.toFixed(3) + " m";
 }
 
 function fmtG(g) {
   if (g == null) return "0 g";
   const gg = Number(g);
   if (Number.isNaN(gg)) return "0 g";
-  if (gg >= 100) return gg.toFixed(0) + " g";
-  if (gg >= 10) return gg.toFixed(1) + " g";
   return gg.toFixed(2) + " g";
 }
 
 function fmtUsedFromMm(mm) {
   const m = (mm || 0) / 1000.0;
-  if (m >= 10) return m.toFixed(1) + " m";
-  return m.toFixed(2) + " m";
+  return m.toFixed(3) + " m";
 }
 
 
@@ -364,7 +360,7 @@ async function openHistoryRelinkModal(ctx) {
   if (title) title.textContent = `${ctx.currentSpoolId ? 'Relink' : 'Link'} Job Spool`;
   if (applyBtn) applyBtn.textContent = ctx.currentSpoolId ? 'Relink' : 'Link';
   if (sub) {
-    const usage = `${Number(ctx.meters || 0).toFixed(2)} m · ${fmtG(Number(ctx.grams || 0))}`;
+    const usage = `${Number(ctx.meters || 0).toFixed(3)} m · ${fmtG(Number(ctx.grams || 0))}`;
     const linked = ctx.currentSpoolId ? `#${ctx.currentSpoolId}` : 'not linked';
     sub.textContent = `${ctx.printerId} · ${recentJobSlotLabel(ctx.slot)} · ${linked} · ${usage}`;
   }
@@ -874,7 +870,7 @@ function renderCfsStats(state, wrap) {
   spoolHeadLabel.textContent = 'Spool';
   const spoolHeadTotals = document.createElement('span');
   spoolHeadTotals.className = 'cfsBoxTotals';
-  spoolHeadTotals.textContent = `${spoolMetersVal.toFixed(1)} m  ·  ${fmtG(spoolKgVal * 1000)}`;
+  spoolHeadTotals.textContent = `${spoolMetersVal.toFixed(3)} m  ·  ${fmtG(spoolKgVal * 1000)}`;
   spoolHead.appendChild(spoolHeadLabel);
   spoolHead.appendChild(spoolHeadTotals);
   spoolDiv.appendChild(spoolHead);
@@ -886,7 +882,7 @@ function renderCfsStats(state, wrap) {
   spoolLabel.textContent = PRINTER_SPOOL_SLOT;
   const spoolMeters = document.createElement('span');
   spoolMeters.className = 'cfsSlotMeters';
-  spoolMeters.textContent = spoolMetersVal.toFixed(1) + ' m';
+  spoolMeters.textContent = spoolMetersVal.toFixed(3) + ' m';
   const spoolKg = document.createElement('span');
   spoolKg.className = 'cfsSlotKg';
   spoolKg.textContent = fmtG(spoolKgVal * 1000);
@@ -938,7 +934,7 @@ function renderCfsStats(state, wrap) {
     headLabel.textContent = `CFS Box ${b}`;
     const headTotals = document.createElement('span');
     headTotals.className = 'cfsBoxTotals';
-    headTotals.textContent = `${boxMeters.toFixed(1)} m  ·  ${fmtG(boxKg * 1000)}`;
+    headTotals.textContent = `${boxMeters.toFixed(3)} m  ·  ${fmtG(boxKg * 1000)}`;
     head.appendChild(headLabel);
     head.appendChild(headTotals);
     boxDiv.appendChild(head);
@@ -954,7 +950,7 @@ function renderCfsStats(state, wrap) {
 
       const meters = document.createElement('span');
       meters.className = 'cfsSlotMeters';
-      meters.textContent = ((s.total_meters || 0)).toFixed(1) + ' m';
+      meters.textContent = ((s.total_meters || 0)).toFixed(3) + ' m';
 
       const kg = document.createElement('span');
       kg.className = 'cfsSlotKg';
@@ -1112,6 +1108,7 @@ function renderPrinter(printerId, state) {
   statsCard.appendChild(statsHead);
   const history = document.createElement("div");
   history.className = "history";
+  history.dataset.live = "cfs-stats";
   statsCard.appendChild(history);
   leftCol.appendChild(activeCard);
   leftCol.appendChild(statsCard);
@@ -1424,6 +1421,9 @@ function _patchPrinterBlock(block, st) {
     cfsBadge.className = 'badge ' + (ok ? 'ok' : 'warn');
   }
 
+  const statsWrap = live('cfs-stats');
+  if (statsWrap) renderCfsStats(st, statsWrap);
+
   const ps = st.moon_print_state || '';
   setText('print-state', ps ? ps.charAt(0).toUpperCase() + ps.slice(1) : 'Idle');
 
@@ -1715,7 +1715,7 @@ function renderRecentJobsCard(printers) {
     left.textContent = `Printer: ${j.printer}${j.jobName ? " · " + j.jobName : ""}`;
     const right = document.createElement("div");
     right.className = "moonNums";
-    right.textContent = `${j.totalMeters.toFixed(1)} m · ${fmtG(j.totalGrams)}`;
+    right.textContent = `${j.totalMeters.toFixed(3)} m · ${fmtG(j.totalGrams)}`;
     row.appendChild(left);
     row.appendChild(right);
     entry.appendChild(row);
@@ -1753,7 +1753,7 @@ function renderRecentJobsCard(printers) {
         label.textContent = `${recentJobSlotLabel(s.slot)} · ${spoolId > 0 ? "#" + spoolId : "not linked"}`;
         const spoolMeta = document.createElement("div");
         spoolMeta.className = "moonSpoolMeta";
-        spoolMeta.textContent = `${(Number(s.meters || 0)).toFixed(2)} m · ${fmtG(Number(s.grams || 0))}`;
+        spoolMeta.textContent = `${(Number(s.meters || 0)).toFixed(3)} m · ${fmtG(Number(s.grams || 0))}`;
         textWrap.appendChild(label);
         textWrap.appendChild(spoolMeta);
         info.appendChild(textWrap);

@@ -1845,7 +1845,7 @@ async def moonraker_job_poll_loop(printer_id: str) -> None:
             pass
 
 
-app = FastAPI(title="CFSync", version="1.2.0")
+app = FastAPI(title="CFSync", version="1.2.1")
 
 # Allow the Fluidd panel bookmarklet to fetch from a different origin (local network only)
 app.add_middleware(
