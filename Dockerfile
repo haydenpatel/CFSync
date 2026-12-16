@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY . .
 
-RUN apt-get update && apt-get upgrade
+RUN apt-get update && apt-get upgrade -y
 
 RUN python3 -m pip install --upgrade pip
 
