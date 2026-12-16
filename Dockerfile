@@ -30,7 +30,8 @@ COPY --from=builder /app $APP_DIR
 
 # Setup Entrypoint
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# CRLF from a Windows checkout breaks the shebang
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 # Expose the UI port
 EXPOSE $UI_PORT
@@ -39,4 +40,3 @@ ENTRYPOINT ["/entrypoint.sh"]
 
 # Start the application
 CMD uvicorn main:app --host 0.0.0.0 --port $UI_PORT
-
